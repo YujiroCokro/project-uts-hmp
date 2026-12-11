@@ -1,13 +1,14 @@
 import { Component, OnInit, OnDestroy, ChangeDetectorRef } from '@angular/core';
 import * as L from 'leaflet';
+import { Produk } from '../services/produk';
 
 export interface DataCabang {
   id: number;
   nama: string;
   alamat: string;
-  jamOperasional: string;
-  lat: number;
-  lng: number;
+  jam_operasional: string;
+  latitude: number;
+  longitude: number;
 }
 
 @Component({
@@ -19,44 +20,22 @@ export interface DataCabang {
 export class CabangPage implements OnInit, OnDestroy {
 
   private map: L.Map | undefined;
+  private markerLayerGroup: L.LayerGroup = L.layerGroup();
+
   loading = true;
   errorMessage = '';
   selectedCabang: DataCabang | null = null;
 
-  // minimal 2 lokasi cabang toko (bebas kalo mau ubah lokasinya)
-  cabangList: DataCabang[] = [
-    {
-      id: 1,
-      nama: 'Toko Makmur Jaya - Pusat',
-      alamat: 'Jl. Raya Kalirungkut No. 45, Surabaya',
-      jamOperasional: 'Senin - Minggu: 07.00 - 21.00 WIB',
-      lat: -7.3264,
-      lng: 112.7832
-    },
-    {
-      id: 2,
-      nama: 'Toko Makmur Jaya - Cabang Selatan',
-      alamat: 'Jl. Jemursari No. 112, Surabaya',
-      jamOperasional: 'Senin - Sabtu: 08.00 - 20.30 WIB',
-      lat: -7.3118,
-      lng: 112.7426
-    },
-    {
-      id: 3,
-      nama: 'Toko Makmur Jaya - Cabang Barat',
-      alamat: 'Jl. Mayjen Sungkono No. 88, Surabaya',
-      jamOperasional: 'Senin - Minggu: 07.30 - 21.00 WIB',
-      lat: -7.2912,
-      lng: 112.7165
-    }
-  ];
+  // Data cabang diambil dari database via API (branches.php)
+  cabangList: DataCabang[] = [];
 
-  constructor(private cdr: ChangeDetectorRef) { }
+  constructor(
+    private produkService: Produk,
+    private cdr: ChangeDetectorRef
+  ) { }
 
   ngOnInit() {
-    setTimeout(() => {
-      this.initMap();
-    }, 100);
+    this.loadBranches();
   }
 
   ionViewDidEnter() {
@@ -74,6 +53,47 @@ export class CabangPage implements OnInit, OnDestroy {
     }
   }
 
+  // Ambil data cabang (termasuk latitude & longitude) dari database lewat service Produk
+  loadBranches() {
+    this.loading = true;
+    this.errorMessage = '';
+    this.cdr.markForCheck();
+
+    this.produkService.getBranches().subscribe({
+      next: (data: any) => {
+        this.cabangList = Array.isArray(data)
+          ? data.map((item: any) => ({
+              id: Number(item.id),
+              nama: item.nama,
+              alamat: item.alamat,
+              jam_operasional: item.jam_operasional,
+              latitude: Number(item.latitude),
+              longitude: Number(item.longitude)
+            }))
+          : [];
+
+        this.loading = false;
+        this.cdr.markForCheck();
+
+        if (this.cabangList.length === 0) {
+          this.errorMessage = 'Data lokasi cabang belum tersedia di database.';
+          this.cdr.markForCheck();
+          return;
+        }
+
+        setTimeout(() => {
+          this.initMap();
+        }, 100);
+      },
+      error: (err) => {
+        console.error('Gagal memuat data cabang dari API:', err);
+        this.errorMessage = 'Gagal memuat data cabang. Periksa koneksi internet dan coba muat ulang halaman.';
+        this.loading = false;
+        this.cdr.markForCheck();
+      }
+    });
+  }
+
   private initMap() {
     try {
       const mapEl = document.getElementById('map');
@@ -88,13 +108,17 @@ export class CabangPage implements OnInit, OnDestroy {
         this.map.remove();
       }
 
+      this.markerLayerGroup.clearLayers();
+
       const cabangAwal = this.cabangList[0];
-      this.map = L.map('map').setView([cabangAwal.lat, cabangAwal.lng], 12);
+      this.map = L.map('map').setView([cabangAwal.latitude, cabangAwal.longitude], 12);
 
       L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
         maxZoom: 19,
         attribution: '© OpenStreetMap contributors'
       }).addTo(this.map);
+
+      this.markerLayerGroup.addTo(this.map);
 
       const markerIcon = L.icon({
         iconUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon.png',
@@ -109,13 +133,13 @@ export class CabangPage implements OnInit, OnDestroy {
       const bounds: L.LatLngExpression[] = [];
 
       this.cabangList.forEach((cabang) => {
-        const marker = L.marker([cabang.lat, cabang.lng], { icon: markerIcon }).addTo(this.map!);
+        const marker = L.marker([cabang.latitude, cabang.longitude], { icon: markerIcon });
 
         const popupContent = `
           <div>
             <strong>${cabang.nama}</strong><br/>
             <span>${cabang.alamat}</span><br/>
-            <small>Jam Operasional: ${cabang.jamOperasional}</small>
+            <small>Jam Operasional: ${cabang.jam_operasional}</small>
           </div>
         `;
 
@@ -124,7 +148,8 @@ export class CabangPage implements OnInit, OnDestroy {
           this.pilihCabang(cabang, false);
         });
 
-        bounds.push([cabang.lat, cabang.lng]);
+        marker.addTo(this.markerLayerGroup);
+        bounds.push([cabang.latitude, cabang.longitude]);
       });
 
       if (bounds.length > 1) {
@@ -149,7 +174,7 @@ export class CabangPage implements OnInit, OnDestroy {
   pilihCabang(cabang: DataCabang, fokusKePeta = true) {
     this.selectedCabang = cabang;
     if (fokusKePeta && this.map) {
-      this.map.setView([cabang.lat, cabang.lng], 15, { animate: true });
+      this.map.setView([cabang.latitude, cabang.longitude], 15, { animate: true });
     }
     this.cdr.markForCheck();
   }

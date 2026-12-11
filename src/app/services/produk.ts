@@ -89,4 +89,8 @@ export class Produk {
       { headers }
     );
   }
+
+  getBranches(): Observable<any> {
+    return this.http.get('https://ubaya.fun/hybrid/160423201/branches.php');
+  }
 }
